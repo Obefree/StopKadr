@@ -1,5 +1,5 @@
 import React, { forwardRef, useImperativeHandle, useMemo, useRef, useState } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
+import { Image, Platform, StyleSheet, Text, View } from 'react-native';
 import { CameraView } from 'expo-camera';
 import type { FocusMode } from 'expo-camera';
 import * as ImageManipulator from 'expo-image-manipulator';
@@ -10,7 +10,7 @@ import { GridOverlay } from '../components/GridOverlay';
 import { OnionSkinOverlay } from '../components/OnionSkinOverlay';
 import { CameraGestureOverlay } from '../components/CameraGestureOverlay';
 
-export const CAMERA_BUILD = 'frame-wysiwyg-0.5.8-align';
+export const CAMERA_BUILD = 'frame-wysiwyg-0.5.10';
 
 type CameraRef = React.ElementRef<typeof CameraView> | null;
 type Px = { w: number; h: number };
@@ -95,11 +95,16 @@ export const EditorCamera = forwardRef<EditorCameraHandle, Props>(function Edito
         shutterSound: shutterSoundEnabled === true,
       });
       if (!photo?.uri) throw new Error('Нет файла с камеры');
-      const pw = photo.width ?? 0;
-      const ph = photo.height ?? 0;
+      const { w: pw, h: ph } = await photoPixelSize(
+        photo.uri,
+        photo.width ?? 0,
+        photo.height ?? 0,
+      );
       const { w: fw, h: fh } = shootPx.current;
       if (pw < 2 || ph < 2) return photo.uri;
-      if (fw < 2 || fh < 2) return cropPhotoToFrameAspect(photo.uri, pw, ph, ratioAspect(ratio));
+      if (fw < 2 || fh < 2) {
+        return cropPhotoToFrameAspect(photo.uri, pw, ph, ratioAspect(ratio));
+      }
       return cropPhotoToFramePixels(photo.uri, pw, ph, fw, fh);
     },
     getCamera: () => cameraRef.current,
@@ -183,6 +188,18 @@ function fitShootArea(boxW: number, boxH: number, ratio: CameraRatio): Px {
   return { w: boxW, h: boxW / aspect };
 }
 
+/** Размеры после takePictureAsync; при 0 — читаем реальные пиксели файла. */
+async function photoPixelSize(uri: string, pw: number, ph: number): Promise<Px> {
+  if (pw >= 2 && ph >= 2) return { w: pw, h: ph };
+  return new Promise((resolve, reject) => {
+    Image.getSize(
+      uri,
+      (w, h) => resolve({ w, h }),
+      (e) => reject(e),
+    );
+  });
+}
+
 async function cropPhotoToFrameAspect(
   uri: string,
   photoW: number,
@@ -191,15 +208,18 @@ async function cropPhotoToFrameAspect(
 ): Promise<string> {
   const actual = photoW / photoH;
   if (Math.abs(actual - frameAspect) < 0.02) return uri;
-  const crop = coverCropRect(photoW, photoH, frameAspect);
-  const out = await ImageManipulator.manipulateAsync(uri, [{ crop }], {
+  return bakeOps(uri, [{ crop: coverCropRect(photoW, photoH, frameAspect) }]);
+}
+
+/** Cover как FILL превью + resize в пиксели рамки — onion совпадает с объективом. */
+async function bakeOps(uri: string, ops: ImageManipulator.Action[]): Promise<string> {
+  const out = await ImageManipulator.manipulateAsync(uri, ops, {
     compress: 0.92,
     format: ImageManipulator.SaveFormat.JPEG,
   });
   return out.uri;
 }
 
-/** Cover как FILL превью + resize в пиксели рамки — onion совпадает с объективом. */
 async function cropPhotoToFramePixels(
   uri: string,
   photoW: number,
@@ -216,11 +236,7 @@ async function cropPhotoToFramePixels(
     ops.push({ crop: coverCropRect(photoW, photoH, frameAspect) });
   }
   ops.push({ resize: { width: fw, height: fh } });
-  const out = await ImageManipulator.manipulateAsync(uri, ops, {
-    compress: 0.92,
-    format: ImageManipulator.SaveFormat.JPEG,
-  });
-  return out.uri;
+  return bakeOps(uri, ops);
 }
 
 const styles = StyleSheet.create({

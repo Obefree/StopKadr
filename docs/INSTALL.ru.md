@@ -85,7 +85,15 @@ build-apk-release.bat
 
 Готовый файл: `dist\StopKadr-release_*.apk` → установить на телефон.
 
-В APK работает **Export MP4** (FFmpeg).
+В APK: **камера, Play, экспорт MP4 и GIF**, ZIP, синх с ПК. При `npm install` скачивается FFmpeg AAR (~60 МБ) для MP4.
+
+В **Expo Go**: MP4 (первый раз — интернет, ~25 МБ wasm) и GIF на устройстве. Кнопка **«Экспорт»** в редакторе.
+
+Перед сборкой **закройте Expo/Metro** (окно `start-dev.bat`) и Android Studio — иначе Windows блокирует `node_modules\...\android\build` и сборка падает за ~1 мин с `AccessDenied` / `.transforms`.
+
+Bat сам останавливает Gradle и чистит кэши (`tools/prepare-android-build.mjs`), **без** `gradlew clean`.
+
+Полный сброс нативного проекта: удалите папку `android`, снова запустите bat.
 
 ### Вариант B: облако EAS
 

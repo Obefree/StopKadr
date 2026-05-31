@@ -4,6 +4,7 @@ import {
   StopMotionProject,
   defaultSettings,
   mergeProjectSettings,
+  sanitizeProject,
   sortFrames,
 } from '../models/types';
 import { ensureFileUri } from '../utils/paths';
@@ -36,7 +37,7 @@ export async function loadProject(id: string): Promise<StopMotionProject | null>
   if (!info.exists) return null;
   const raw = await FileSystem.readAsStringAsync(jsonPath);
   const project = JSON.parse(raw) as StopMotionProject;
-  return { ...project, settings: mergeProjectSettings(project.settings) };
+  return sanitizeProject(project);
 }
 
 export async function loadAllProjects(): Promise<StopMotionProject[]> {
@@ -49,7 +50,7 @@ export async function loadAllProjects(): Promise<StopMotionProject[]> {
     if (!info.exists) continue;
     const raw = await FileSystem.readAsStringAsync(jsonPath);
       const p = JSON.parse(raw) as StopMotionProject;
-      projects.push({ ...p, settings: mergeProjectSettings(p.settings) });
+      projects.push(sanitizeProject(p));
   }
   return projects.sort(
     (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
@@ -107,6 +108,17 @@ export async function addFrame(
   return saveProject({ ...project, frames: [...project.frames, frame] });
 }
 
+export async function addFramesFromUris(
+  project: StopMotionProject,
+  imageUris: string[],
+): Promise<StopMotionProject> {
+  let current = project;
+  for (const uri of imageUris) {
+    current = await addFrame(current, uri);
+  }
+  return current;
+}
+
 export async function replaceLastFrame(
   project: StopMotionProject,
   imageUri: string,
@@ -146,6 +158,32 @@ export async function deleteLastFrame(project: StopMotionProject): Promise<StopM
   const last = sortFrames(project).at(-1);
   if (!last) return project;
   return deleteFrame(project, last);
+}
+
+/** Копия кадра сразу после выбранного (сдвиг index). */
+export async function duplicateFrameAfter(
+  project: StopMotionProject,
+  frame: FrameItem,
+): Promise<StopMotionProject> {
+  const sorted = sortFrames(project);
+  const insertAfter = frame.index;
+  const bumped = project.frames.map((f) =>
+    f.index > insertAfter ? { ...f, index: f.index + 1 } : f,
+  );
+  const fileName = `f_${newId()}.jpg`;
+  await FileSystem.copyAsync({
+    from: frameUri(project.id, frame.imagePath),
+    to: frameUri(project.id, fileName),
+  });
+  const copy: FrameItem = {
+    id: newId(),
+    index: insertAfter + 1,
+    imagePath: fileName,
+    createdAt: new Date().toISOString(),
+    holdFrames: frame.holdFrames,
+  };
+  const frames = [...bumped, copy].sort((a, b) => a.index - b.index);
+  return saveProject({ ...project, frames });
 }
 
 export function expandedFrameUris(project: StopMotionProject): string[] {

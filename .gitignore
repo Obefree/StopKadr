@@ -5,6 +5,7 @@ node_modules/
 dist/
 android/
 ios/
+android/libs/*.aar
 
 # Xcode (archived native)
 ios-native/**/build/

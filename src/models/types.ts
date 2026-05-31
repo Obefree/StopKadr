@@ -10,6 +10,8 @@ export type ExportResolution =
 export interface ProjectSettings {
   fps: number;
   onionSkinOpacity: number;
+  /** Закреплённый просвет; null = последний кадр в ленте */
+  onionSkinFrameId?: string | null;
   captureDelaySeconds: number;
   resolution: ExportResolution;
   showGrid: boolean;
@@ -56,6 +58,7 @@ export interface StopMotionProject {
 export const defaultSettings = (): ProjectSettings => ({
   fps: 12,
   onionSkinOpacity: 0.4,
+  onionSkinFrameId: null,
   captureDelaySeconds: 0,
   resolution: 'fullHD1080',
   showGrid: true,
@@ -86,8 +89,22 @@ export function mergeProjectSettings(partial?: Partial<ProjectSettings>): Projec
   if (partial?.shutterSoundEnabled === undefined) {
     merged.shutterSoundEnabled = false;
   }
+  if (!Number.isFinite(merged.fps) || merged.fps <= 0) {
+    merged.fps = 12;
+  }
   return merged;
 }
+
+/** Сброс просвета, если закреплённый кадр удалён из проекта. */
+export function sanitizeProject(project: StopMotionProject): StopMotionProject {
+  const settings = mergeProjectSettings(project.settings);
+  const pinId = settings.onionSkinFrameId;
+  if (pinId && !project.frames.some((f) => f.id === pinId)) {
+    settings.onionSkinFrameId = null;
+  }
+  return { ...project, settings };
+}
+
 export function sortFrames(project: StopMotionProject): FrameItem[] {
   return [...project.frames].sort((a, b) => a.index - b.index);
 }
@@ -95,4 +112,22 @@ export function sortFrames(project: StopMotionProject): FrameItem[] {
 export function lastFrame(project: StopMotionProject): FrameItem | undefined {
   const sorted = sortFrames(project);
   return sorted[sorted.length - 1];
+}
+
+/** Кадр для onion overlay: пересъёмка → предыдущий; иначе просвет или последний в ленте. */
+export function resolveOnionFrame(
+  project: StopMotionProject,
+  reshootTarget?: FrameItem | null,
+): FrameItem | null {
+  const frames = sortFrames(project);
+  if (reshootTarget) {
+    const i = frames.findIndex((f) => f.id === reshootTarget.id);
+    return i > 0 ? frames[i - 1]! : null;
+  }
+  const pinId = project.settings.onionSkinFrameId;
+  if (pinId) {
+    const pinned = frames.find((f) => f.id === pinId);
+    if (pinned) return pinned;
+  }
+  return frames.at(-1) ?? null;
 }

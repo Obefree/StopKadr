@@ -13,8 +13,8 @@ import { StopMotionProject, sortFrames } from '../models/types';
 import { shareProjectArchive } from '../sync/shareProject';
 import { probePcSync, uploadProjectToPc } from '../sync/pcUpload';
 import { loadSyncSettings, resolvePcSyncBaseUrl, saveSyncSettings } from '../sync/syncSettings';
-import { exportAndSaveVideo, exportAndShareVideo } from '../sync/saveVideo';
-import { isVideoExportAvailable, exportUnavailableMessage } from '../export/videoExport';
+import { exportAndSave, exportAndShare } from '../sync/saveExport';
+import { isMp4ExportAvailable } from '../export/videoExport';
 
 type Props = {
   visible: boolean;
@@ -25,7 +25,7 @@ type Props = {
 export function SyncSheet({ visible, project, onClose }: Props) {
   const [busy, setBusy] = useState(false);
   const [progress, setProgress] = useState(0);
-  const [canExportVideo, setCanExportVideo] = useState(false);
+  const [canExportMp4, setCanExportMp4] = useState(true);
   const [pcLabel, setPcLabel] = useState('');
   const [pcBase, setPcBase] = useState('');
   const [hostInput, setHostInput] = useState('');
@@ -36,7 +36,7 @@ export function SyncSheet({ visible, project, onClose }: Props) {
   useEffect(() => {
     if (!visible) return;
     (async () => {
-      setCanExportVideo(await isVideoExportAvailable());
+      setCanExportMp4(await isMp4ExportAvailable());
       const resolved = await resolvePcSyncBaseUrl();
       setPcLabel(resolved.label);
       setPcBase(resolved.baseUrl);
@@ -71,34 +71,37 @@ export function SyncSheet({ visible, project, onClose }: Props) {
             {project.title} · {frameCount} кадр{frameCount === 1 ? '' : frameCount < 5 ? 'а' : 'ов'}
           </Text>
 
-          <Text style={styles.section}>Видео MP4</Text>
-          {!canExportVideo ? (
-            <Text style={styles.warn}>{exportUnavailableMessage()}</Text>
-          ) : null}
+          <Text style={styles.section}>Экспорт</Text>
           <Pressable
-            style={[styles.btn, (!canExportVideo || frameCount === 0 || busy) && styles.btnDisabled]}
-            disabled={!canExportVideo || frameCount === 0 || busy}
-            onPress={() =>
-              wrap(async () => {
-                await exportAndSaveVideo(project, setProgress);
-              })
-            }
+            style={[styles.btn, (frameCount === 0 || busy) && styles.btnDisabled]}
+            disabled={frameCount === 0 || busy}
+            onPress={() => wrap(async () => { await exportAndSave(project, 'mp4', setProgress); })}
           >
-            <Text style={styles.btnText}>Видео в галерею</Text>
+            <Text style={styles.btnText}>MP4 в галерею</Text>
           </Pressable>
           <Pressable
-            style={[styles.btnSecondary, (!canExportVideo || frameCount === 0 || busy) && styles.btnDisabled]}
-            disabled={!canExportVideo || frameCount === 0 || busy}
-            onPress={() =>
-              wrap(async () => {
-                await exportAndShareVideo(project, setProgress);
-              })
-            }
+            style={[styles.btnSecondary, (frameCount === 0 || busy) && styles.btnDisabled]}
+            disabled={frameCount === 0 || busy}
+            onPress={() => wrap(async () => { await exportAndSave(project, 'gif', setProgress); })}
           >
-            <Text style={styles.btnSecondaryText}>Поделиться видео (MP4)</Text>
+            <Text style={styles.btnSecondaryText}>GIF в галерею</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.btnSecondary, (!canExportMp4 || frameCount === 0 || busy) && styles.btnDisabled]}
+            disabled={frameCount === 0 || busy}
+            onPress={() => wrap(async () => { await exportAndShare(project, 'mp4', setProgress); })}
+          >
+            <Text style={styles.btnSecondaryText}>Поделиться MP4</Text>
+          </Pressable>
+          <Pressable
+            style={[styles.btnSecondary, (frameCount === 0 || busy) && styles.btnDisabled]}
+            disabled={frameCount === 0 || busy}
+            onPress={() => wrap(async () => { await exportAndShare(project, 'gif', setProgress); })}
+          >
+            <Text style={styles.btnSecondaryText}>Поделиться GIF</Text>
           </Pressable>
           {busy && progress > 0 ? (
-            <Text style={styles.progress}>Сборка видео… {Math.round(progress * 100)}%</Text>
+            <Text style={styles.progress}>Сборка… {Math.round(progress * 100)}%</Text>
           ) : null}
 
           <Text style={styles.section}>Резервная копия</Text>

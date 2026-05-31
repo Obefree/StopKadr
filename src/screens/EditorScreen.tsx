@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import {
   ActivityIndicator,
   Alert,
+  Image,
   Platform,
   Pressable,
   StyleSheet,
@@ -15,26 +16,32 @@ import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { RootStackParamList } from '../navigation/types';
-import { lastFrame, sortFrames } from '../models/types';
+import { FrameItem, lastFrame, resolveOnionFrame, sortFrames } from '../models/types';
 import {
   addFrame,
   deleteFrame,
   deleteLastFrame,
+  duplicateFrameAfter,
   frameUri,
   loadProject,
   replaceFrame,
   saveProject,
 } from '../store/projectStore';
 import { Timeline } from '../components/Timeline';
+import { projectDurationSec } from '../utils/timelineLayout';
 import { CameraSettingsModal } from '../components/CameraSettingsModal';
 import { CAMERA_BUILD, EditorCamera, type EditorCameraHandle } from '../camera/EditorCamera';
 import { ThumbSlider } from '../components/ThumbSlider';
 import { StepperControl } from '../components/StepperControl';
 import type { FocusMode } from 'expo-camera';
-import { getVideoExportBlockReason } from '../export/videoExport';
-import { exportAndSaveVideo } from '../sync/saveVideo';
-import { isExpoGo } from '../utils/runtime';
+import { ExportFormat, EXPORT_FORMAT_LABELS } from '../export/exportTypes';
+import { getExportBlockReason } from '../export/videoExport';
+import { exportAndSave } from '../sync/saveExport';
+import { ExportSheet } from '../components/ExportSheet';
+import { FrameActionsSheet } from '../components/FrameActionsSheet';
+import { FrameScrubOverlay } from '../components/FrameScrubOverlay';
 import { SyncSheet } from '../components/SyncSheet';
+import { pickAndImportGalleryFrames } from '../import/importFromGallery';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Editor'>;
 
@@ -52,9 +59,16 @@ export default function EditorScreen({ navigation, route }: Props) {
   const [reshootFrameId, setReshootFrameId] = useState<string | null>(null);
   const [selectedFrameId, setSelectedFrameId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<{ done: number; total: number } | null>(null);
   const [exportProgress, setExportProgress] = useState(0);
+  const [exportFormat, setExportFormat] = useState<ExportFormat | null>(null);
   const [syncOpen, setSyncOpen] = useState(false);
+  const [frameMenuFrame, setFrameMenuFrame] = useState<FrameItem | null>(null);
+  const [frameMenuDeleteConfirm, setFrameMenuDeleteConfirm] = useState(false);
+  const [timelineScale, setTimelineScale] = useState(1);
   const [liveZoom, setLiveZoom] = useState(0);
   const [focusPulse, setFocusPulse] = useState(false);
   const focusTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -90,6 +104,18 @@ export default function EditorScreen({ navigation, route }: Props) {
   useEffect(() => {
     if (project) setLiveZoom(project.settings.zoom);
   }, [project?.settings.zoom]);
+
+  useEffect(() => {
+    if (!project) return;
+    const sorted = sortFrames(project);
+    if (sorted.length === 0) {
+      setSelectedFrameId(null);
+      return;
+    }
+    setSelectedFrameId((id) =>
+      id && sorted.some((f) => f.id === id) ? id : sorted.at(-1)!.id,
+    );
+  }, [project?.id, project?.updatedAt]);
 
   useLayoutEffect(() => {
     navigation.setOptions({
@@ -176,13 +202,11 @@ export default function EditorScreen({ navigation, route }: Props) {
   const reshootTarget = reshootFrameId
     ? (frames.find((f) => f.id === reshootFrameId) ?? null)
     : null;
-  const onionFrame = reshootTarget
-    ? (() => {
-        const i = frames.findIndex((f) => f.id === reshootTarget.id);
-        return i > 0 ? frames[i - 1] : null;
-      })()
-    : lf;
+  const onionFrame = resolveOnionFrame(project, reshootTarget);
   const onionUri = onionFrame ? frameUri(project.id, onionFrame.imagePath) : null;
+  const pinnedOnionFrame = s.onionSkinFrameId
+    ? frames.find((f) => f.id === s.onionSkinFrameId)
+    : null;
 
   const persistSettings = async (next: typeof project) => {
     const saved = await saveProject(next);
@@ -206,6 +230,8 @@ export default function EditorScreen({ navigation, route }: Props) {
         setReshootFrameId(null);
       } else {
         updated = await addFrame(project, uri);
+        const newest = sortFrames(updated).at(-1);
+        if (newest) setSelectedFrameId(newest.id);
       }
       setProject(updated);
     } catch (e) {
@@ -216,24 +242,62 @@ export default function EditorScreen({ navigation, route }: Props) {
     }
   };
 
-  const onExportVideo = async () => {
-    const block = await getVideoExportBlockReason();
+  const onImportGallery = async () => {
+    if (importing || capturing) return;
+    setImporting(true);
+    setImportProgress(null);
+    try {
+      const { project: updated, imported } = await pickAndImportGalleryFrames(
+        project,
+        s.cameraRatio,
+        setImportProgress,
+      );
+      if (imported > 0) {
+        setProject(updated);
+        const newest = sortFrames(updated).at(-1);
+        if (newest) setSelectedFrameId(newest.id);
+        Alert.alert('Импорт', `Добавлено кадров: ${imported}`);
+      }
+    } catch (e) {
+      Alert.alert('Импорт', e instanceof Error ? e.message : 'Не удалось импортировать');
+    } finally {
+      setImporting(false);
+      setImportProgress(null);
+    }
+  };
+
+  const runExport = async (format: ExportFormat) => {
+    const block = await getExportBlockReason(format);
     if (block) {
-      Alert.alert(isExpoGo() ? 'Видео — только в APK' : 'Видео недоступно', block);
+      Alert.alert(EXPORT_FORMAT_LABELS[format], block);
       return;
     }
+    setExportFormat(format);
     setExporting(true);
     setExportProgress(0);
     try {
-      await exportAndSaveVideo(project, setExportProgress);
+      await exportAndSave(project, format, setExportProgress);
+      setExportOpen(false);
     } catch (e) {
-      Alert.alert('Видео', e instanceof Error ? e.message : 'Не удалось сохранить');
+      Alert.alert(EXPORT_FORMAT_LABELS[format], e instanceof Error ? e.message : 'Не удалось сохранить');
     } finally {
       setExporting(false);
+      setExportFormat(null);
     }
   };
 
   const selected = frames.find((f) => f.id === selectedFrameId);
+  const selectedIdx = selected ? frames.findIndex((f) => f.id === selected.id) : -1;
+  const reviewing = Boolean(selected && !capturing && !reshootTarget);
+
+  const stepSelectedFrame = (delta: -1 | 1) => {
+    if (frames.length === 0) return;
+    const cur = selectedFrameId
+      ? frames.findIndex((f) => f.id === selectedFrameId)
+      : frames.length - 1;
+    const next = Math.min(frames.length - 1, Math.max(0, cur + delta));
+    setSelectedFrameId(frames[next]!.id);
+  };
 
   const startReshoot = (frameId?: string) => {
     const id = frameId ?? selectedFrameId ?? frames.at(-1)?.id;
@@ -242,37 +306,55 @@ export default function EditorScreen({ navigation, route }: Props) {
     setSelectedFrameId(id);
   };
 
-  const confirmDeleteFrame = (frame: (typeof frames)[0]) => {
-    Alert.alert(
-      'Удалить кадр?',
-      `Кадр №${frame.index} будет удалён без восстановления.`,
-      [
-        { text: 'Отмена', style: 'cancel' },
-        {
-          text: 'Удалить',
-          style: 'destructive',
-          onPress: async () => {
-            const updated = await deleteFrame(project, frame);
-            setProject(updated);
-            if (selectedFrameId === frame.id) setSelectedFrameId(null);
-            if (reshootFrameId === frame.id) setReshootFrameId(null);
-          },
-        },
-      ],
-    );
+  const performDeleteFrame = async (frame: FrameItem) => {
+    const updated = await deleteFrame(project, frame);
+    setProject(updated);
+    if (selectedFrameId === frame.id) setSelectedFrameId(null);
+    if (reshootFrameId === frame.id) setReshootFrameId(null);
+    if (s.onionSkinFrameId === frame.id) {
+      setProject(
+        await saveProject({
+          ...updated,
+          settings: { ...updated.settings, onionSkinFrameId: null },
+        }),
+      );
+    }
   };
 
-  const onFrameLongPress = (frame: (typeof frames)[0]) => {
+  const openFrameMenu = (frame: FrameItem, deleteConfirm = false) => {
     setSelectedFrameId(frame.id);
-    Alert.alert(`Кадр №${frame.index}`, undefined, [
-      { text: 'Отмена', style: 'cancel' },
-      { text: 'Переснять', onPress: () => startReshoot(frame.id) },
-      {
-        text: 'Удалить',
-        style: 'destructive',
-        onPress: () => confirmDeleteFrame(frame),
-      },
-    ]);
+    setFrameMenuFrame(frame);
+    setFrameMenuDeleteConfirm(deleteConfirm);
+  };
+
+  const duplicateFrameFrom = async (frame: (typeof frames)[0]) => {
+    try {
+      const updated = await duplicateFrameAfter(project, frame);
+      setProject(updated);
+      const next = sortFrames(updated).find((f) => f.index === frame.index + 1);
+      if (next) setSelectedFrameId(next.id);
+    } catch (e) {
+      Alert.alert('Дублировать', e instanceof Error ? e.message : 'Не удалось');
+    }
+  };
+
+  const setOnionFromFrame = (frame: (typeof frames)[0]) => {
+    persistSettings({
+      ...project,
+      settings: { ...s, onionSkinFrameId: frame.id },
+    });
+  };
+
+  const clearOnionSkin = () => {
+    if (!s.onionSkinFrameId) return;
+    persistSettings({
+      ...project,
+      settings: { ...s, onionSkinFrameId: null },
+    });
+  };
+
+  const onFrameLongPress = (frame: FrameItem) => {
+    openFrameMenu(frame, false);
   };
 
   const bottomPad = Math.max(insets.bottom, Platform.OS === 'android' ? 12 : 0);
@@ -296,7 +378,7 @@ export default function EditorScreen({ navigation, route }: Props) {
       <View style={styles.cameraWrap}>
         <EditorCamera
           ref={editorCameraRef}
-          active={cameraActive}
+          active={cameraActive && !reviewing}
           ratio={s.cameraRatio}
           facing={s.cameraFacing}
           mirror={mirror}
@@ -317,6 +399,23 @@ export default function EditorScreen({ navigation, route }: Props) {
           onFocusAt={handleFocusAt}
           pictureSize={Platform.OS === 'ios' ? s.pictureSize || undefined : undefined}
           selectedLens={Platform.OS === 'ios' ? s.selectedLens || undefined : undefined}
+        />
+
+        {reviewing && selected ? (
+          <Image
+            source={{
+              uri: `${frameUri(project.id, selected.imagePath)}?v=${encodeURIComponent(selected.createdAt)}`,
+            }}
+            style={styles.reviewImage}
+            resizeMode="contain"
+          />
+        ) : null}
+
+        <FrameScrubOverlay
+          enabled={frames.length > 0 && !capturing && !reshootTarget}
+          frameIndex={selectedIdx >= 0 ? selectedIdx + 1 : frames.length}
+          frameCount={frames.length}
+          onStep={stepSelectedFrame}
         />
 
         {reshootTarget ? (
@@ -345,19 +444,33 @@ export default function EditorScreen({ navigation, route }: Props) {
           >
             <Ionicons name="camera-reverse" size={26} color="#fff" />
           </Pressable>
-          <Pressable onPress={() => setSettingsOpen(true)} hitSlop={12}>
-            <Ionicons name="options" size={26} color="#fff" />
-          </Pressable>
+          <View style={styles.topBarRight}>
+            <Pressable
+              onPress={() => void onImportGallery()}
+              disabled={importing || capturing}
+              hitSlop={12}
+            >
+              <Ionicons name="images" size={26} color={importing ? '#888' : '#fff'} />
+            </Pressable>
+            <Pressable onPress={() => setSettingsOpen(true)} hitSlop={12}>
+              <Ionicons name="options" size={26} color="#fff" />
+            </Pressable>
+          </View>
         </View>
       </View>
 
       <View style={[styles.controls, { paddingBottom: bottomPad + 88 }]}>
         <View style={styles.row}>
+          <SmallBtn
+            label="Галерея"
+            disabled={importing || capturing}
+            onPress={() => void onImportGallery()}
+          />
           <SmallBtn label="Undo" disabled={frames.length === 0} onPress={async () => setProject(await deleteLastFrame(project))} />
           <SmallBtn
             label="Удалить"
             disabled={!selected}
-            onPress={() => selected && confirmDeleteFrame(selected)}
+            onPress={() => selected && openFrameMenu(selected, true)}
           />
           <SmallBtn
             label="Переснять"
@@ -365,8 +478,21 @@ export default function EditorScreen({ navigation, route }: Props) {
             onPress={() => startReshoot()}
           />
           <SmallBtn label="Play" disabled={frames.length === 0} onPress={() => navigation.navigate('Playback', { projectId })} />
-          <SmallBtn label="Видео" disabled={frames.length === 0 || exporting} onPress={onExportVideo} />
+          <SmallBtn
+            label="Экспорт"
+            disabled={frames.length === 0 || exporting}
+            onPress={() => setExportOpen(true)}
+          />
         </View>
+
+        {pinnedOnionFrame ? (
+          <Pressable style={styles.onionPinRow} onPress={clearOnionSkin}>
+            <Text style={styles.onionPinText}>
+              Просвет: кадр №{pinnedOnionFrame.index} · нажмите, чтобы снять
+            </Text>
+            <Text style={styles.onionPinClear}>×</Text>
+          </Pressable>
+        ) : null}
 
         <View style={styles.sliders}>
           <ThumbSlider
@@ -381,6 +507,7 @@ export default function EditorScreen({ navigation, route }: Props) {
               persistSettings({ ...project, settings: { ...s, onionSkinOpacity: v } })
             }
           />
+          <View style={styles.fpsBlock}>
           <StepperControl
             label="FPS"
             value={s.fps}
@@ -388,26 +515,36 @@ export default function EditorScreen({ navigation, route }: Props) {
             min={1}
             max={60}
             format={(v) => v.toFixed(1)}
-            onChange={(fps) => persistSettings({ ...project, settings: { ...s, fps } })}
+            onChange={(fps) => {
+              setProject((p) => {
+                if (!p) return p;
+                const next = { ...p, settings: { ...p.settings, fps } };
+                void saveProject(next);
+                return next;
+              });
+            }}
           />
-        </View>
-
-        {selected ? (
-          <Text style={styles.frameHint}>
-            Кадр №{selected.index} · долгое нажатие на миниатюре — меню
+          <Text style={styles.durationHint}>
+            ≈ {projectDurationSec(frames, s.fps).toFixed(2)} с
+            {frames.length > 0 ? ` · ${frames.length} кадр.` : ''}
           </Text>
-        ) : frames.length > 0 ? (
-          <Text style={styles.frameHint}>Выберите кадр в ленте для удаления или пересъёмки</Text>
-        ) : null}
+          </View>
+        </View>
 
         <Timeline
           project={project}
           frames={frames}
+          fps={Math.max(0.1, s.fps ?? 12)}
           cameraRatio={s.cameraRatio}
           selectedId={selectedFrameId}
           reshootId={reshootFrameId}
+          onionSkinFrameId={s.onionSkinFrameId}
+          thumbScale={timelineScale}
+          onThumbScaleChange={setTimelineScale}
           onSelect={setSelectedFrameId}
           onLongPress={onFrameLongPress}
+          onSwipeUp={(f) => void duplicateFrameFrom(f)}
+          onSwipeDown={(f) => openFrameMenu(f, true)}
         />
       </View>
 
@@ -425,12 +562,14 @@ export default function EditorScreen({ navigation, route }: Props) {
         />
       </Pressable>
 
-      {exporting ? (
-        <View style={styles.exportOverlay}>
-          <Text style={styles.exportText}>Видео {Math.round(exportProgress * 100)}%</Text>
-          <ActivityIndicator color="#ffeb3b" />
-        </View>
-      ) : null}
+      <ExportSheet
+        visible={exportOpen}
+        busy={exporting}
+        progress={exportProgress}
+        progressLabel={exportFormat ? EXPORT_FORMAT_LABELS[exportFormat] : null}
+        onClose={() => !exporting && setExportOpen(false)}
+        onPick={(format) => runExport(format)}
+      />
 
       <CameraSettingsModal
         visible={settingsOpen}
@@ -444,7 +583,41 @@ export default function EditorScreen({ navigation, route }: Props) {
         }}
       />
 
+      <FrameActionsSheet
+        visible={frameMenuFrame != null}
+        frame={frameMenuFrame}
+        onionPinnedHere={Boolean(
+          frameMenuFrame && s.onionSkinFrameId === frameMenuFrame.id,
+        )}
+        hasPinnedOnionElsewhere={Boolean(
+          s.onionSkinFrameId &&
+            frameMenuFrame &&
+            s.onionSkinFrameId !== frameMenuFrame.id,
+        )}
+        initialConfirmDelete={frameMenuDeleteConfirm}
+        onClose={() => {
+          setFrameMenuFrame(null);
+          setFrameMenuDeleteConfirm(false);
+        }}
+        onOnion={() => frameMenuFrame && setOnionFromFrame(frameMenuFrame)}
+        onClearOnion={clearOnionSkin}
+        onDuplicate={() => frameMenuFrame && void duplicateFrameFrom(frameMenuFrame)}
+        onReshoot={() => frameMenuFrame && startReshoot(frameMenuFrame.id)}
+        onDelete={() => frameMenuFrame && void performDeleteFrame(frameMenuFrame)}
+      />
+
       <SyncSheet visible={syncOpen} project={project} onClose={() => setSyncOpen(false)} />
+
+      {importing ? (
+        <View style={styles.importOverlay}>
+          <ActivityIndicator color="#ffeb3b" size="large" />
+          <Text style={styles.importOverlayText}>
+            {importProgress
+              ? `Импорт ${importProgress.done}/${importProgress.total}`
+              : 'Открываем галерею…'}
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -471,6 +644,11 @@ const styles = StyleSheet.create({
   permissionBtn: { backgroundColor: '#ffeb3b', paddingHorizontal: 20, paddingVertical: 10, borderRadius: 8 },
   permissionBtnText: { color: '#0a0a0f', fontWeight: '600' },
   cameraWrap: { flex: 1, width: '100%', backgroundColor: '#000' },
+  reviewImage: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: '#000',
+    zIndex: 1,
+  },
   topBar: {
     position: 'absolute',
     right: 12,
@@ -479,7 +657,38 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     zIndex: 3,
   },
+  topBarRight: { flexDirection: 'row', alignItems: 'center', gap: 16 },
+  importOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    backgroundColor: 'rgba(0,0,0,0.75)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    zIndex: 25,
+  },
+  importOverlayText: { color: '#fff', marginTop: 12, fontSize: 14 },
+  onionPinRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginHorizontal: 8,
+    marginBottom: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    backgroundColor: '#1a2433',
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#3d5a80',
+  },
+  onionPinText: { flex: 1, color: '#9ec5e8', fontSize: 12 },
+  onionPinClear: { color: '#9ec5e8', fontSize: 18, paddingLeft: 8, fontWeight: '600' },
   sliders: { paddingHorizontal: 8, marginBottom: 4 },
+  fpsBlock: { marginBottom: 2 },
+  durationHint: {
+    color: '#777',
+    fontSize: 11,
+    paddingHorizontal: 10,
+    marginTop: -2,
+    marginBottom: 4,
+  },
   controls: { paddingTop: 8 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 8, marginBottom: 6 },
   smallBtn: {
@@ -520,7 +729,6 @@ const styles = StyleSheet.create({
   },
   reshootBannerText: { flex: 1, color: '#0a0a0f', fontSize: 12, fontWeight: '600', marginRight: 8 },
   reshootCancel: { color: '#0a0a0f', fontSize: 13, fontWeight: '700' },
-  frameHint: { color: '#888', fontSize: 11, paddingHorizontal: 12, marginBottom: 4 },
   exportOverlay: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(0,0,0,0.75)',

@@ -11,6 +11,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { RootStackParamList } from '../navigation/types';
 import { expandedFrameUris, loadProject } from '../store/projectStore';
+import { projectDurationSec } from '../utils/timelineLayout';
+import { sortFrames } from '../models/types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Playback'>;
 
@@ -27,13 +29,16 @@ export default function PlaybackScreen({ navigation, route }: Props) {
   const [shownIndex, setShownIndex] = useState(0);
   const [playing, setPlaying] = useState(true);
   const [fps, setFps] = useState(12);
+  const [durationSec, setDurationSec] = useState(0);
   const [preloaded, setPreloaded] = useState(false);
   const prefetchGen = useRef(0);
 
   useEffect(() => {
     loadProject(projectId).then((p) => {
       if (!p) return;
-      setFps(Math.max(1, p.settings.fps));
+      const f = Math.max(1, p.settings.fps);
+      setFps(f);
+      setDurationSec(projectDurationSec(sortFrames(p), f));
       const list = expandedFrameUris(p);
       setUris(list);
       setTargetIndex(0);
@@ -102,6 +107,7 @@ export default function PlaybackScreen({ navigation, route }: Props) {
         </Pressable>
         <Text style={styles.counter}>
           {uris.length ? shownIndex + 1 : 0}/{uris.length}
+          {uris.length > 0 ? ` · ${fps.toFixed(1)} fps · ${durationSec.toFixed(2)} с` : ''}
           {!preloaded ? ' · …' : ''}
         </Text>
       </View>

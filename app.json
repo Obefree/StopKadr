@@ -2,7 +2,7 @@
   "expo": {
     "name": "StopKadr",
     "slug": "StopKadr",
-    "version": "0.5.9",
+    "version": "0.6.1",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -17,7 +17,7 @@
       "bundleIdentifier": "com.obefree.stopkadr",
       "infoPlist": {
         "NSCameraUsageDescription": "StopKadr needs the camera to capture stop motion frames.",
-        "NSPhotoLibraryUsageDescription": "StopKadr saves exported videos to your library.",
+        "NSPhotoLibraryUsageDescription": "StopKadr imports photos as frames and saves exported videos to your library.",
         "NSPhotoLibraryAddUsageDescription": "StopKadr saves exported videos to your library.",
         "NSLocalNetworkUsageDescription": "StopKadr sends projects to your PC on the same Wi-Fi network.",
         "NSAppTransportSecurity": {
@@ -43,7 +43,7 @@
       "edgeToEdgeEnabled": true
     },
     "plugins": [
-      "./plugins/withFfmpegKit",
+      "./plugins/withFfmpegLocalAar",
       [
         "expo-build-properties",
         {
@@ -67,9 +67,16 @@
       [
         "expo-media-library",
         {
-          "photosPermission": "StopKadr accesses photos to save exports.",
+          "photosPermission": "StopKadr imports gallery photos as frames and saves exports.",
           "savePhotosPermission": "Allow StopKadr to save exported videos.",
           "isAccessMediaLocationEnabled": false
+        }
+      ],
+      "expo-font",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "StopKadr imports photos from your gallery as animation frames."
         }
       ]
     ]
