@@ -1,6 +1,6 @@
 {
   "name": "stopkadr",
-  "version": "0.6.1",
+  "version": "0.6.2",
   "main": "index.ts",
   "scripts": {
     "start": "expo start -c",
@@ -22,9 +22,9 @@
     "postinstall": "node tools/download-ffmpeg-aar.mjs && patch-package"
   },
   "dependencies": {
-    "@expo/vector-icons": "^15.0.3",
     "@ffmpeg/ffmpeg": "^0.12.15",
     "@ffmpeg/util": "^0.12.2",
+    "@expo/vector-icons": "^15.0.3",
     "@react-native-community/slider": "5.0.1",
     "@react-navigation/native": "^7.2.4",
     "@react-navigation/native-stack": "^7.14.5",

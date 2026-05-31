@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -460,26 +460,32 @@ export default function EditorScreen({ navigation, route }: Props) {
       </View>
 
       <View style={[styles.controls, { paddingBottom: bottomPad + 88 }]}>
-        <View style={styles.row}>
-          <SmallBtn
-            label="Галерея"
-            disabled={importing || capturing}
-            onPress={() => void onImportGallery()}
+        <View style={styles.toolRow}>
+          <IconBtn
+            name="arrow-undo"
+            disabled={frames.length === 0}
+            onPress={() => {
+              void deleteLastFrame(project).then(setProject);
+            }}
           />
-          <SmallBtn label="Undo" disabled={frames.length === 0} onPress={async () => setProject(await deleteLastFrame(project))} />
-          <SmallBtn
-            label="Удалить"
+          <IconBtn
+            name="trash-outline"
             disabled={!selected}
             onPress={() => selected && openFrameMenu(selected, true)}
           />
-          <SmallBtn
-            label="Переснять"
+          <IconBtn
+            name="camera-outline"
             disabled={frames.length === 0}
             onPress={() => startReshoot()}
           />
-          <SmallBtn label="Play" disabled={frames.length === 0} onPress={() => navigation.navigate('Playback', { projectId })} />
-          <SmallBtn
-            label="Экспорт"
+          <IconBtn
+            name="play"
+            accent
+            disabled={frames.length === 0}
+            onPress={() => navigation.navigate('Playback', { projectId })}
+          />
+          <IconBtn
+            name="download-outline"
             disabled={frames.length === 0 || exporting}
             onPress={() => setExportOpen(true)}
           />
@@ -628,10 +634,31 @@ function parsePictureSize(s: string): { w: number; h: number } {
   return { w: 0, h: 0 };
 }
 
-function SmallBtn({ label, onPress, disabled }: { label: string; onPress: () => void; disabled?: boolean }) {
+type IonName = ComponentProps<typeof Ionicons>['name'];
+
+function IconBtn({
+  name,
+  onPress,
+  disabled,
+  accent,
+}: {
+  name: IonName;
+  onPress: () => void;
+  disabled?: boolean;
+  accent?: boolean;
+}) {
   return (
-    <Pressable onPress={onPress} disabled={disabled} style={[styles.smallBtn, disabled && styles.smallBtnDisabled]}>
-      <Text style={styles.smallBtnText}>{label}</Text>
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      hitSlop={6}
+      style={[styles.iconBtn, disabled && styles.iconBtnDisabled, accent && !disabled && styles.iconBtnAccent]}
+    >
+      <Ionicons
+        name={name}
+        size={22}
+        color={disabled ? '#555' : accent ? '#0a0a0f' : '#fff'}
+      />
     </Pressable>
   );
 }
@@ -689,16 +716,25 @@ const styles = StyleSheet.create({
     marginTop: -2,
     marginBottom: 4,
   },
-  controls: { paddingTop: 8 },
-  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, paddingHorizontal: 8, marginBottom: 6 },
-  smallBtn: {
-    backgroundColor: '#1e1e2a',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 6,
+  controls: { paddingTop: 6 },
+  toolRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingHorizontal: 8,
+    marginBottom: 4,
   },
-  smallBtnDisabled: { opacity: 0.4 },
-  smallBtnText: { color: '#fff', fontSize: 12 },
+  iconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 8,
+    backgroundColor: '#1e1e2a',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconBtnAccent: { backgroundColor: '#ffeb3b' },
+  iconBtnDisabled: { opacity: 0.35 },
   capture: {
     position: 'absolute',
     alignSelf: 'center',
