@@ -84,13 +84,20 @@ if not exist "dist" mkdir dist
 for /f %%i in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd-HHmm"') do set TS=%%i
 set "OUT=dist\StopKadr-release_%TS%.apk"
 copy /y "%APK%" "%OUT%" >nul
+set "DESKTOP=%USERPROFILE%\Desktop\StopKadr-latest-release.apk"
+copy /y "%APK%" "%DESKTOP%" >nul
+if exist "%DESKTOP%" (
+  echo [OK] Desktop: %DESKTOP%
+) else (
+  echo [WARN] Could not copy to Desktop
+)
 echo.
 echo [6/6] done
 echo [OK] %OUT%
 echo.
 echo Note: first npm install downloads ffmpeg-kit AAR for MP4 export in APK.
-echo Install: adb install -r "%OUT%"
-pause
+echo Install: adb install -r "%DESKTOP%"
+if not defined STOPKADR_APK_NO_PAUSE pause
 exit /b 0
 
 :writeLocalProperties
