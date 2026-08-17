@@ -10,13 +10,13 @@ import { GridOverlay } from '../components/GridOverlay';
 import { OnionSkinOverlay } from '../components/OnionSkinOverlay';
 import { CameraGestureOverlay } from '../components/CameraGestureOverlay';
 
-export const CAMERA_BUILD = 'frame-wysiwyg-0.5.10';
+export const CAMERA_BUILD = 'pro-cam-0.7.0';
 
 type CameraRef = React.ElementRef<typeof CameraView> | null;
 type Px = { w: number; h: number };
 
 export type EditorCameraHandle = {
-  takeFrame: (quality: number) => Promise<string>;
+  takeFrame: (quality: number, maxSensorResolution: boolean) => Promise<string>;
   getCamera: () => CameraRef;
 };
 
@@ -40,6 +40,7 @@ type Props = {
   onZoomChange: (z: number) => void;
   onZoomCommit: (z: number) => void;
   onFocusAt: (x: number, y: number) => void;
+  onAvailableLenses?: (lenses: string[]) => void;
   pictureSize?: string;
   selectedLens?: string;
 };
@@ -72,24 +73,34 @@ export const EditorCamera = forwardRef<EditorCameraHandle, Props>(function Edito
     onZoomChange,
     onZoomCommit,
     onFocusAt,
+    onAvailableLenses,
     pictureSize,
     selectedLens,
   } = props;
 
+  const lensKey = selectedLens?.trim() || 'auto';
+
   const cameraRef = useRef<CameraRef>(null);
   const shootPx = useRef<Px>({ w: 0, h: 0 });
+  const lastFramePx = useRef<Px>({ w: 0, h: 0 });
   const [box, setBox] = useState<Px>({ w: 0, h: 0 });
   const isAndroid = Platform.OS === 'android';
 
   const frame = useMemo(() => fitShootArea(box.w, box.h, ratio), [box.w, box.h, ratio]);
-  const ready = frame.w > 1 && frame.h > 1;
+  if (frame.w > 1 && frame.h > 1) lastFramePx.current = frame;
+  const displayFrame =
+    frame.w > 1 && frame.h > 1 ? frame : lastFramePx.current;
+  const ready = displayFrame.w > 1 && displayFrame.h > 1;
 
   useImperativeHandle(ref, () => ({
-    takeFrame: async (quality) => {
+    takeFrame: async (quality, maxSensorResolution) => {
       const cam = cameraRef.current;
       if (!cam?.takePictureAsync) throw new Error('Камера не готова');
+      const jpegQ = maxSensorResolution
+        ? 1
+        : Math.min(1, Math.max(0.5, quality));
       const photo = await cam.takePictureAsync({
-        quality: Math.min(1, Math.max(0.5, quality)),
+        quality: jpegQ,
         skipProcessing: false,
         exif: false,
         shutterSound: shutterSoundEnabled === true,
@@ -100,10 +111,14 @@ export const EditorCamera = forwardRef<EditorCameraHandle, Props>(function Edito
         photo.width ?? 0,
         photo.height ?? 0,
       );
-      const { w: fw, h: fh } = shootPx.current;
       if (pw < 2 || ph < 2) return photo.uri;
+      const frameAspect = ratioAspect(ratio);
+      if (maxSensorResolution) {
+        return cropPhotoToFrameAspect(photo.uri, pw, ph, frameAspect);
+      }
+      const { w: fw, h: fh } = shootPx.current;
       if (fw < 2 || fh < 2) {
-        return cropPhotoToFrameAspect(photo.uri, pw, ph, ratioAspect(ratio));
+        return cropPhotoToFrameAspect(photo.uri, pw, ph, frameAspect);
       }
       return cropPhotoToFramePixels(photo.uri, pw, ph, fw, fh);
     },
@@ -123,7 +138,10 @@ export const EditorCamera = forwardRef<EditorCameraHandle, Props>(function Edito
       }}
     >
       <View
-        style={[styles.shootFrame, ready && { width: frame.w, height: frame.h }]}
+        style={[
+          styles.shootFrame,
+          ready && { width: displayFrame.w, height: displayFrame.h },
+        ]}
         onLayout={(e) => {
           const { width, height } = e.nativeEvent.layout;
           shootPx.current = { w: width, h: height };
@@ -132,7 +150,7 @@ export const EditorCamera = forwardRef<EditorCameraHandle, Props>(function Edito
         {ready ? (
           <View style={styles.previewClip}>
             <CameraView
-              key={`${facing}-${isAndroid ? 'fill' : ratio}`}
+              key={`${facing}-${lensKey}-${isAndroid ? 'fill' : ratio}`}
               ref={cameraRef}
               style={StyleSheet.absoluteFill}
               active={active}
@@ -147,9 +165,10 @@ export const EditorCamera = forwardRef<EditorCameraHandle, Props>(function Edito
               animateShutter={shutterSoundEnabled === true}
               pictureSize={pictureSize}
               selectedLens={selectedLens}
-              responsiveOrientationWhenOrientationLocked={!isAndroid}
+              responsiveOrientationWhenOrientationLocked
               onCameraReady={onCameraReady}
               onMountError={onMountError}
+              onAvailableLensesChanged={({ lenses }) => onAvailableLenses?.(lenses)}
             />
           </View>
         ) : null}

@@ -9,16 +9,19 @@ import {
   View,
 } from 'react-native';
 import { StopMotionProject } from '../models/types';
-import { CAMERA_RATIOS, CameraRatio, lensLabel } from '../models/cameraTypes';
+import { CAMERA_RATIOS, CameraRatio, type CameraFacing } from '../models/cameraTypes';
 import type { ExportResolution } from '../models/types';
+import type { LensOption } from '../camera/lensOptions';
 import { ThumbSlider } from './ThumbSlider';
 import { StepperControl } from './StepperControl';
 
 type Props = {
   visible: boolean;
   project: StopMotionProject;
-  availableLenses: string[];
+  lensOptions: LensOption[];
   availablePictureSizes: string[];
+  /** Объективы только для задней камеры */
+  backCameraOnly: boolean;
   onClose: () => void;
   onSave: (p: StopMotionProject) => void;
 };
@@ -46,8 +49,9 @@ function Chip({
 export function CameraSettingsModal({
   visible,
   project,
-  availableLenses,
+  lensOptions,
   availablePictureSizes,
+  backCameraOnly,
   onClose,
   onSave,
 }: Props) {
@@ -60,6 +64,30 @@ export function CameraSettingsModal({
   const setCam = (patch: Partial<StopMotionProject['settings']>) => {
     setLocal({ ...local, settings: { ...local.settings, ...patch } });
   };
+
+  const setFacing = (facing: CameraFacing) => {
+    const patch: Partial<StopMotionProject['settings']> = { cameraFacing: facing };
+    if (local.settings.cameraFacing !== facing) {
+      patch.selectedLens = '';
+      if (facing === 'back') patch.zoom = 0;
+    }
+    setCam(patch);
+  };
+
+  const pickLens = (opt: LensOption) => {
+    const patch: Partial<StopMotionProject['settings']> = {
+      selectedLens: opt.id,
+    };
+    if (Platform.OS === 'android' && opt.zoomHint != null) {
+      patch.zoom = opt.zoomHint;
+    }
+    setCam(patch);
+  };
+
+  const showLenses = backCameraOnly && lensOptions.length > 0;
+  const sizeLimit = local.settings.captureMaxResolution !== false ? 24 : 12;
+  const sizesShown = availablePictureSizes.slice(0, sizeLimit);
+  const maxQuality = local.settings.captureMaxResolution !== false;
 
   const exportResolutions: { id: ExportResolution; label: string }[] = [
     { id: 'fullHD1080', label: '1080p' },
@@ -81,33 +109,45 @@ export function CameraSettingsModal({
               <Chip
                 label="Задняя"
                 active={local.settings.cameraFacing === 'back'}
-                onPress={() => setCam({ cameraFacing: 'back' })}
+                onPress={() => setFacing('back')}
               />
               <Chip
                 label="Фронт"
                 active={local.settings.cameraFacing === 'front'}
-                onPress={() => setCam({ cameraFacing: 'front' })}
+                onPress={() => setFacing('front')}
               />
             </View>
 
-            {availableLenses.length > 0 ? (
+            {showLenses ? (
               <>
-                <Text style={styles.label}>Объектив (iPhone)</Text>
+                <Text style={styles.label}>
+                  {Platform.OS === 'ios'
+                    ? 'Объектив (задняя)'
+                    : 'Объектив (задняя, физические камеры)'}
+                </Text>
                 <View style={styles.rowWrap}>
                   <Chip
                     label="Авто"
                     active={!local.settings.selectedLens}
-                    onPress={() => setCam({ selectedLens: '' })}
+                    onPress={() => setCam({ selectedLens: '', zoom: 0 })}
                   />
-                  {availableLenses.map((lens) => (
-                    <Chip
-                      key={lens}
-                      label={lensLabel(lens)}
-                      active={local.settings.selectedLens === lens}
-                      onPress={() => setCam({ selectedLens: lens })}
-                    />
-                  ))}
+                  {lensOptions
+                    .filter((o) => o.id)
+                    .map((opt) => (
+                      <Chip
+                        key={opt.id}
+                        label={opt.label}
+                        active={local.settings.selectedLens === opt.id}
+                        onPress={() => pickLens(opt)}
+                      />
+                    ))}
                 </View>
+                {Platform.OS === 'android' ? (
+                  <Text style={styles.hint}>
+                    На Android объектив переключается через зум CameraX (0.5× / 1× / tele). После
+                    выбора можно подстроить щипком на превью.
+                  </Text>
+                ) : null}
               </>
             ) : null}
 
@@ -123,14 +163,32 @@ export function CameraSettingsModal({
               ))}
             </View>
 
-            <Text style={styles.label}>Разрешение кадра (качество)</Text>
+            <Pressable
+              style={styles.toggleRow}
+              onPress={() => {
+                const next = local.settings.captureMaxResolution === false;
+                setCam({
+                  captureMaxResolution: !next,
+                  captureQuality: !next ? 1 : local.settings.captureQuality,
+                });
+              }}
+            >
+              <Text style={styles.toggleText}>Макс. качество сенсора</Text>
+              <Text style={styles.toggleText}>{maxQuality ? 'Вкл' : 'Выкл'}</Text>
+            </Pressable>
+            <Text style={styles.hint}>
+              Вкл: JPEG 100%, кадр не уменьшается до размера превью (только обрезка по формату).
+              Выкл: как раньше — подгонка под рамку onion skin.
+            </Text>
+
+            <Text style={styles.label}>Разрешение снимка (сенсор)</Text>
             <View style={styles.rowWrap}>
               <Chip
-                label="Авто"
+                label={maxQuality ? 'Макс. авто' : 'Авто'}
                 active={!local.settings.pictureSize}
                 onPress={() => setCam({ pictureSize: '' })}
               />
-              {availablePictureSizes.slice(0, 12).map((size) => (
+              {sizesShown.map((size) => (
                 <Chip
                   key={size}
                   label={size}
@@ -144,30 +202,34 @@ export function CameraSettingsModal({
               Зум: щипок двумя пальцами или свайп вверх/вниз по экрану камеры.
             </Text>
 
-            <ThumbSlider
-              label="JPEG качество"
-              value={local.settings.captureQuality}
-              minimumValue={0.5}
-              maximumValue={1}
-              step={0.01}
-              format={(v) => `${Math.round(v * 100)}%`}
-              onChange={(v) => setCam({ captureQuality: v })}
-            />
+            {!maxQuality ? (
+              <ThumbSlider
+                label="JPEG качество"
+                value={local.settings.captureQuality}
+                minimumValue={0.5}
+                maximumValue={1}
+                step={0.01}
+                format={(v) => `${Math.round(v * 100)}%`}
+                onChange={(v) => setCam({ captureQuality: v })}
+              />
+            ) : null}
 
-            <Pressable
-              style={styles.toggleRow}
-              onPress={() => {
-                const next = !local.settings.continuousAutofocus;
-                setCam({ continuousAutofocus: next, lockFocus: !next });
-              }}
-            >
-              <Text style={styles.toggleText}>Непрерывный автофокус</Text>
-              <Text style={styles.toggleText}>
-                {local.settings.continuousAutofocus ? 'Вкл' : 'Выкл'}
-              </Text>
-            </Pressable>
+            <Text style={styles.label}>Фокус</Text>
+            <View style={styles.row}>
+              <Chip
+                label="Авто"
+                active={local.settings.continuousAutofocus}
+                onPress={() => setCam({ continuousAutofocus: true, lockFocus: false })}
+              />
+              <Chip
+                label="Ручной (тап)"
+                active={!local.settings.continuousAutofocus}
+                onPress={() => setCam({ continuousAutofocus: false, lockFocus: true })}
+              />
+            </View>
             <Text style={styles.hint}>
-              Выкл: фокус фиксируется. Долгое нажатие на превью — фокус в точке (жёлтая рамка).
+              Авто: непрерывный AF. Ручной: долгое нажатие на превью — фокус в точке и фиксация
+              (жёлтая рамка). Полноценный ручной диапазон (кольца как в Pro) — в планах.
             </Text>
 
             <Text style={styles.label}>Вспышка</Text>
@@ -213,6 +275,25 @@ export function CameraSettingsModal({
               <Text style={styles.toggleText}>Зеркало (фронт)</Text>
               <Text style={styles.toggleText}>{local.settings.mirrorFrontCamera ? 'Вкл' : 'Выкл'}</Text>
             </Pressable>
+
+            <Text style={styles.section}>Редактор</Text>
+
+            <Pressable
+              style={styles.toggleRow}
+              onPress={() =>
+                setCam({
+                  confirmBeforeFrameDelete: !local.settings.confirmBeforeFrameDelete,
+                })
+              }
+            >
+              <Text style={styles.toggleText}>Подтверждать удаление кадра</Text>
+              <Text style={styles.toggleText}>
+                {local.settings.confirmBeforeFrameDelete !== false ? 'Вкл' : 'Выкл'}
+              </Text>
+            </Pressable>
+            <Text style={styles.hint}>
+              Выкл: удаление свайпом вниз и из меню без окна. Вернуть подтверждение можно здесь.
+            </Text>
 
             <Text style={styles.section}>Съёмка</Text>
 

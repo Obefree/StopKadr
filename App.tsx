@@ -35,8 +35,12 @@ export default function App() {
               contentStyle: { backgroundColor: '#0a0a0f' },
             }}
           >
-            <Stack.Screen name="Projects" component={ProjectListScreen} options={{ title: 'StopKadr 0.6' }} />
-            <Stack.Screen name="Editor" component={EditorScreen} options={{ title: 'Съёмка' }} />
+            <Stack.Screen name="Projects" component={ProjectListScreen} options={{ title: 'StopKadr' }} />
+            <Stack.Screen
+              name="Editor"
+              component={EditorScreen}
+              options={{ title: 'Съёмка' }}
+            />
             <Stack.Screen
               name="Playback"
               component={PlaybackScreen}

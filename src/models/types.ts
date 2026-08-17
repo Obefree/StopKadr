@@ -32,11 +32,15 @@ export interface ProjectSettings {
   enableTorch: boolean;
   /** Звук затвора при съёмке (по умолчанию выкл) */
   shutterSoundEnabled: boolean;
-  /** iOS: builtInWideAngleCamera и др. Пусто = системный по умолчанию */
+  /** iOS: builtInWideAngleCamera; Android: Camera2 physical id. Пусто = авто */
   selectedLens: string;
+  /** true = JPEG 100% + кадр с сенсора без уменьшения до размера превью */
+  captureMaxResolution: boolean;
   mirrorFrontCamera: boolean;
   /** iOS: съёмка в landscape при заблокированном экране */
   responsiveOrientation: boolean;
+  /** Перед удалением кадра — подтверждение (свайп / меню). */
+  confirmBeforeFrameDelete: boolean;
 }
 export interface FrameItem {
   id: string;
@@ -70,7 +74,8 @@ export const defaultSettings = (): ProjectSettings => ({
   cameraFacing: 'back',
   cameraRatio: '16:9',
   pictureSize: '',
-  captureQuality: 0.92,
+  captureQuality: 1,
+  captureMaxResolution: true,
   zoom: 0,
   flash: 'off',
   enableTorch: false,
@@ -78,6 +83,7 @@ export const defaultSettings = (): ProjectSettings => ({
   selectedLens: '',
   mirrorFrontCamera: true,
   responsiveOrientation: true,
+  confirmBeforeFrameDelete: true,
 });
 
 /** Старые project.json без полей камеры */
@@ -91,6 +97,15 @@ export function mergeProjectSettings(partial?: Partial<ProjectSettings>): Projec
   }
   if (!Number.isFinite(merged.fps) || merged.fps <= 0) {
     merged.fps = 12;
+  }
+  if (partial?.confirmBeforeFrameDelete === undefined) {
+    merged.confirmBeforeFrameDelete = true;
+  }
+  if (partial?.captureMaxResolution === undefined) {
+    merged.captureMaxResolution = true;
+  }
+  if (merged.captureMaxResolution && partial?.captureQuality === undefined) {
+    merged.captureQuality = 1;
   }
   return merged;
 }

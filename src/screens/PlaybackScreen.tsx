@@ -115,6 +115,7 @@ export default function PlaybackScreen({ navigation, route }: Props) {
   );
 }
 
+
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: '#000' },
   image: { flex: 1, width: '100%', backgroundColor: '#000' },

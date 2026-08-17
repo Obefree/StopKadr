@@ -23,6 +23,14 @@ function framesDir(id: string) {
   return `${projectDir(id)}frames/`;
 }
 
+function trashDir(id: string) {
+  return `${framesDir(id)}.trash/`;
+}
+
+function frameTrashPath(projectId: string, frameId: string) {
+  return `${trashDir(projectId)}${frameId}.jpg`;
+}
+
 function projectJsonPath(id: string) {
   return `${projectDir(id)}project.json`;
 }
@@ -143,15 +151,43 @@ export async function replaceFrame(
   });
 }
 
+/** Удаление с возможностью отмены: файл в `.trash/`, не стирается с диска. */
 export async function deleteFrame(
   project: StopMotionProject,
   frame: FrameItem,
 ): Promise<StopMotionProject> {
-  await FileSystem.deleteAsync(frameUri(project.id, frame.imagePath), { idempotent: true });
+  const src = frameUri(project.id, frame.imagePath);
+  const trash = frameTrashPath(project.id, frame.id);
+  await FileSystem.makeDirectoryAsync(trashDir(project.id), { intermediates: true });
+  const srcInfo = await FileSystem.getInfoAsync(src);
+  if (srcInfo.exists) {
+    const trashInfo = await FileSystem.getInfoAsync(trash);
+    if (trashInfo.exists) await FileSystem.deleteAsync(trash, { idempotent: true });
+    await FileSystem.moveAsync({ from: src, to: trash });
+  }
   return saveProject({
     ...project,
     frames: project.frames.filter((f) => f.id !== frame.id),
   });
+}
+
+export async function restoreFrame(
+  project: StopMotionProject,
+  frame: FrameItem,
+): Promise<StopMotionProject> {
+  const dest = frameUri(project.id, frame.imagePath);
+  const trash = frameTrashPath(project.id, frame.id);
+  const trashInfo = await FileSystem.getInfoAsync(trash);
+  if (trashInfo.exists) {
+    const destInfo = await FileSystem.getInfoAsync(dest);
+    if (destInfo.exists) await FileSystem.deleteAsync(dest, { idempotent: true });
+    await FileSystem.moveAsync({ from: trash, to: dest });
+  }
+  if (project.frames.some((f) => f.id === frame.id)) {
+    return saveProject(project);
+  }
+  const frames = [...project.frames, frame].sort((a, b) => a.index - b.index);
+  return saveProject({ ...project, frames });
 }
 
 export async function deleteLastFrame(project: StopMotionProject): Promise<StopMotionProject> {

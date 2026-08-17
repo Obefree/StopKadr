@@ -41,6 +41,9 @@ echo [1/6] npm install
 call npm install
 if errorlevel 1 goto :fail
 
+call node tools\verify-apk-deps.mjs
+if errorlevel 1 goto :fail
+
 echo [1b] close Expo/Metro if running ^(locks node_modules android\build^)
 echo      StopKadr-Expo / start-dev.bat windows — Ctrl+C, then continue.
 
@@ -54,7 +57,7 @@ if exist "android\gradlew.bat" (
   popd
 )
 
-echo [3/6] expo prebuild android
+echo [3/6] expo prebuild android ^(icon/splash from assets\icon.png^)
 call npx expo prebuild --platform android
 if errorlevel 1 goto :fail
 
@@ -120,7 +123,9 @@ exit /b 0
 :fail
 echo.
 echo Build FAILED.
-echo - createBundleReleaseJsAndAssets: см. строки выше ^(часто import.meta / Metro^).
+echo - createBundleReleaseJsAndAssets: см. Metro выше ^(прокрутите лог^).
+echo   expo-navigation-bar: npm install ^(должен быть в package.json^).
+echo   @ffmpeg wasm: metro.config.js stub при export:embed ^(release bundle^).
 echo - AccessDenied: close Android Studio and Expo ^(Metro^), run bat again.
 echo - Java 8: use Android Studio JBR only ^(this bat sets JAVA_HOME^).
 pause

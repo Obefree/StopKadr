@@ -4,7 +4,9 @@ const { getDefaultConfig } = require('expo/metro-config');
 /** @type {import('expo/metro-config').MetroConfig} */
 const config = getDefaultConfig(__dirname);
 
-const isApkBuild = process.env.STOPKADR_APK_BUILD === '1';
+const isApkBuild =
+  process.env.STOPKADR_APK_BUILD === '1' ||
+  process.argv.some((a) => String(a).includes('export:embed'));
 const wasmStub = path.resolve(__dirname, 'src/export/mp4WasmExport.stub.ts');
 
 if (isApkBuild) {

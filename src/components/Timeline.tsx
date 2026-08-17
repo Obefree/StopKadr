@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Image,
+  InteractionManager,
   PanResponder,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -11,7 +11,8 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
 } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector, ScrollView } from 'react-native-gesture-handler';
+import type { FrameMenuAnchor } from './FrameActionsSheet';
 import { FrameItem, StopMotionProject } from '../models/types';
 import type { CameraRatio } from '../models/cameraTypes';
 import { timelineThumbSize } from '../models/cameraTypes';
@@ -21,13 +22,15 @@ import { buildTimelineLayout, TIMELINE_PADDING } from '../utils/timelineLayout';
 export const TIMELINE_SCALE_MIN = 0.3;
 export const TIMELINE_SCALE_MAX = 3.8;
 const MAX_SECOND_LABELS = 120;
-const SWIPE_Y = 42;
+const SWIPE_UP_Y = 36;
+const SWIPE_DOWN_Y = 28;
+const SWIPE_VELOCITY = 380;
 
 export type TimelineFrameActions = {
   onSelect: (id: string) => void;
-  onLongPress: (frame: FrameItem) => void;
+  onLongPress: (frame: FrameItem, anchor: FrameMenuAnchor) => void;
   onSwipeUp: (frame: FrameItem) => void;
-  onSwipeDown: (frame: FrameItem) => void;
+  onSwipeDown: (frame: FrameItem, anchor: FrameMenuAnchor) => void;
 };
 
 type Props = TimelineFrameActions & {
@@ -54,7 +57,7 @@ function FrameThumb({
   selected,
   reshoot,
   isOnionRef,
-  actions,
+  actionsRef,
 }: {
   project: StopMotionProject;
   frame: FrameItem;
@@ -63,28 +66,49 @@ function FrameThumb({
   selected: boolean;
   reshoot: boolean;
   isOnionRef: boolean;
-  actions: TimelineFrameActions;
+  actionsRef: React.MutableRefObject<TimelineFrameActions>;
 }) {
   const uri = `${frameUri(project.id, frame.imagePath)}?v=${encodeURIComponent(frame.createdAt)}`;
+  const rootRef = useRef<View>(null);
+
+  const measureAnchor = (cb: (anchor: FrameMenuAnchor) => void) => {
+    const node = rootRef.current;
+    if (!node) return;
+    InteractionManager.runAfterInteractions(() => {
+      requestAnimationFrame(() => {
+        node.measureInWindow((x, y, width, height) => {
+          if (width > 0 && height > 0) cb({ x, y, width, height });
+        });
+      });
+    });
+  };
 
   const swipe = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => false,
       onMoveShouldSetPanResponder: (_, g) =>
-        Math.abs(g.dy) > 10 && Math.abs(g.dy) > Math.abs(g.dx) * 1.15,
-      onPanResponderTerminationRequest: () => true,
+        Math.abs(g.dy) > 8 && Math.abs(g.dy) > Math.abs(g.dx) * 1.1,
+      onPanResponderTerminationRequest: () => false,
       onPanResponderRelease: (_, g) => {
-        if (g.dy < -SWIPE_Y) actions.onSwipeUp(frame);
-        else if (g.dy > SWIPE_Y) actions.onSwipeDown(frame);
+        const actions = actionsRef.current;
+        if (g.dy < -SWIPE_UP_Y || g.vy < -SWIPE_VELOCITY) {
+          actions.onSwipeUp(frame);
+          return;
+        }
+        if (g.dy > SWIPE_DOWN_Y || g.vy > SWIPE_VELOCITY) {
+          measureAnchor((anchor) => actions.onSwipeDown(frame, anchor));
+        }
       },
     }),
   ).current;
 
   return (
-    <View style={{ width, height }} {...swipe.panHandlers}>
+    <View ref={rootRef} style={{ width, height }} {...swipe.panHandlers}>
       <Pressable
-        onPress={() => actions.onSelect(frame.id)}
-        onLongPress={() => actions.onLongPress(frame)}
+        onPress={() => actionsRef.current.onSelect(frame.id)}
+        onLongPress={() => {
+          measureAnchor((anchor) => actionsRef.current.onLongPress(frame, anchor));
+        }}
         delayLongPress={400}
         style={[
           styles.thumb,
@@ -175,12 +199,13 @@ export function Timeline({
     [applyScale],
   );
 
-  const actions: TimelineFrameActions = {
+  const actionsRef = useRef<TimelineFrameActions>({
     onSelect,
     onLongPress,
     onSwipeUp,
     onSwipeDown,
-  };
+  });
+  actionsRef.current = { onSelect, onLongPress, onSwipeUp, onSwipeDown };
 
   const selectedItem = selectedId
     ? layout.items.find((it) => it.frame.id === selectedId)
@@ -228,23 +253,23 @@ export function Timeline({
 
   return (
     <View style={styles.wrap}>
-      <GestureDetector gesture={pinch}>
-        <View
-          style={styles.stripHit}
-          onLayout={(e: LayoutChangeEvent) => setViewportW(e.nativeEvent.layout.width)}
+      <View
+        style={styles.stripHit}
+        onLayout={(e: LayoutChangeEvent) => setViewportW(e.nativeEvent.layout.width)}
+      >
+        <ScrollView
+          ref={scrollRef}
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          onScroll={onStripScroll}
+          scrollEventThrottle={16}
+          onScrollBeginDrag={onScrollBeginDrag}
+          onScrollEndDrag={onScrollEndDrag}
+          onMomentumScrollEnd={onMomentumScrollEnd}
+          keyboardShouldPersistTaps="handled"
         >
-          <ScrollView
-            ref={scrollRef}
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            onScroll={onStripScroll}
-            scrollEventThrottle={16}
-            onScrollBeginDrag={onScrollBeginDrag}
-            onScrollEndDrag={onScrollEndDrag}
-            onMomentumScrollEnd={onMomentumScrollEnd}
-            keyboardShouldPersistTaps="handled"
-          >
-            <View style={{ width: trackContentW }}>
+          <View style={{ width: trackContentW }}>
+            <GestureDetector gesture={pinch}>
               <View style={[styles.rulerTrack, { width: trackContentW }]}>
                 {layout.items.map((it) => (
                   <View
@@ -268,26 +293,26 @@ export function Timeline({
                   <View style={[styles.playhead, { left: playheadLeft - 1 }]} />
                 ) : null}
               </View>
+            </GestureDetector>
 
-              <View style={[styles.list, { minHeight: thumbH }]}>
-                {layout.items.map((it) => (
-                  <FrameThumb
-                    key={it.frame.id}
-                    project={project}
-                    frame={it.frame}
-                    width={it.width}
-                    height={thumbH}
-                    selected={it.frame.id === selectedId}
-                    reshoot={it.frame.id === reshootId}
-                    isOnionRef={Boolean(onionSkinFrameId && it.frame.id === onionSkinFrameId)}
-                    actions={actions}
-                  />
-                ))}
-              </View>
+            <View style={[styles.list, { minHeight: thumbH }]}>
+              {layout.items.map((it) => (
+                <FrameThumb
+                  key={it.frame.id}
+                  project={project}
+                  frame={it.frame}
+                  width={it.width}
+                  height={thumbH}
+                  selected={it.frame.id === selectedId}
+                  reshoot={it.frame.id === reshootId}
+                  isOnionRef={Boolean(onionSkinFrameId && it.frame.id === onionSkinFrameId)}
+                  actionsRef={actionsRef}
+                />
+              ))}
             </View>
-          </ScrollView>
-        </View>
-      </GestureDetector>
+          </View>
+        </ScrollView>
+      </View>
     </View>
   );
 }
